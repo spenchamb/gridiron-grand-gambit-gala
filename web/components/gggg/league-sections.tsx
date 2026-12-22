@@ -6,7 +6,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import {
-  type BracketMatch, type HistoryFile, type LeagueFile, type LeagueStanding,
+  type HistoryFile, type LeagueFile, type LeagueStanding,
   type TeamTransaction,
 } from "@/lib/data";
 import { Trophy } from "lucide-react";
@@ -89,7 +89,7 @@ export function Standings({ rows, isFinal }: { rows: LeagueStanding[]; isFinal: 
   const me = useMe();
   return (
     <section className="mb-10">
-      <SectionLabel>{isFinal ? "Final Standings" : "Standings"}</SectionLabel>
+      <SectionLabel>{isFinal ? "Final regular-season standings" : "Standings"}</SectionLabel>
       {/* Standings is the first table a visitor meets, and eight columns do not
           fit a phone. Rank / team / record / points earn their place at every
           size; streak and PA arrive at sm, the two derived columns at md. */}
@@ -175,44 +175,6 @@ export function Standings({ rows, isFinal }: { rows: LeagueStanding[]; isFinal: 
   );
 }
 
-export function PowerRankings({ rows }: { rows: LeagueFile["power_rankings"] }) {
-  if (!rows?.length) return null;
-  return (
-    <section className="mb-10">
-      <SectionLabel sub="by all-play win %">Power Rankings</SectionLabel>
-      <div className="overflow-x-auto rounded-lg border bg-card">
-        <table className="w-full min-w-[440px] text-sm">
-          <tbody>
-            {rows.map((p) => (
-              <tr key={p.rank} className="border-b last:border-0">
-                <td className="w-8 px-2 py-1.5 sm:w-10 sm:px-3 sm:py-2 font-mono text-muted-foreground">{p.rank}</td>
-                <td className="px-2 py-1.5 sm:px-3 sm:py-2">
-                  <div className="flex items-center gap-2">
-                    <TeamAvatar src={p.avatar} name={p.team} />
-                    <span className="truncate font-bold">{p.team}</span>
-                  </div>
-                </td>
-                <td className="px-2 py-1.5 sm:px-3 sm:py-2 text-right font-mono tabular-nums">
-                  {(p.all_play_pct * 100).toFixed(1)}%
-                </td>
-                <td className="px-2 py-1.5 sm:px-3 sm:py-2 text-right font-mono tabular-nums text-muted-foreground">
-                  {p.all_play} all-play
-                </td>
-                <td className="px-2 py-1.5 sm:px-3 sm:py-2 text-right font-mono tabular-nums text-muted-foreground">
-                  {p.record} · {p.pf.toFixed(0)} PF
-                </td>
-                <td className="px-2 py-1.5 sm:px-3 sm:py-2 text-right font-mono tabular-nums text-muted-foreground">
-                  seed {p.seed_rank}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    </section>
-  );
-}
-
 export function Records({ r }: { r: LeagueFile["records"] }) {
   const g = (k: string) => r?.[k] as Record<string, number | string> | undefined;
   if (!g("highest_score")) return null;
@@ -235,7 +197,7 @@ export function Records({ r }: { r: LeagueFile["records"] }) {
 
   return (
     <section className="mb-10">
-      <SectionLabel>Records &amp; Superlatives</SectionLabel>
+      <SectionLabel sub="every season on record">All-time records</SectionLabel>
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
         {cards.filter(Boolean).map((c) => (
           <StatCard key={c![0]} label={c![0]} value={c![1]} sub={c![2]} accent />
@@ -314,7 +276,7 @@ export function LeagueHistory({ h }: { h: HistoryFile }) {
     <section className="mb-10">
       <SectionLabel>League History</SectionLabel>
       <div className="mb-4">
-        <ChampionsLedger seasons={h.seasons} />
+        <ChampionsLedger seasons={h.seasons.filter((s) => s.champion)} />
       </div>
       <SectionLabel>All-Time Win %</SectionLabel>
       <div className="mb-4 rounded-lg border bg-card px-4 py-2">
@@ -368,69 +330,6 @@ export function LeagueHistory({ h }: { h: HistoryFile }) {
             ))}
           </tbody>
         </table>
-      </div>
-    </section>
-  );
-}
-
-export function Bracket({ winners }: { winners: BracketMatch[] }) {
-  if (!winners?.length)
-    return (
-      <section className="mb-10">
-        <SectionLabel>Playoff Bracket</SectionLabel>
-        <p className="text-sm text-muted-foreground">No bracket.</p>
-      </section>
-    );
-  const rounds: Record<number, BracketMatch[]> = {};
-  winners.forEach((m) => (rounds[m.round] = [...(rounds[m.round] ?? []), m]));
-  const maxR = Math.max(...Object.keys(rounds).map(Number));
-  const NAMES: Record<number, string> = { 1: "Round 1", 2: "Semifinals", 3: "Finals" };
-
-  return (
-    <section className="mb-10">
-      <SectionLabel>Playoff Bracket</SectionLabel>
-      <div className="grid gap-4 rounded-lg border bg-card p-4 sm:grid-cols-2 lg:grid-cols-3">
-        {Object.keys(rounds)
-          .map(Number)
-          .sort((a, b) => a - b)
-          .map((r) => (
-            <div key={r}>
-              <h4 className="mb-2 font-brand text-base tracking-tight">
-                {r === maxR ? "Championship" : (NAMES[r] ?? `Round ${r}`)}
-              </h4>
-              {rounds[r].map((m, i) => {
-                const place =
-                  (m as BracketMatch & { place?: number }).place === 1
-                    ? "Championship"
-                    : (m as BracketMatch & { place?: number }).place === 3
-                      ? "3rd Place"
-                      : (m as BracketMatch & { place?: number }).place === 5
-                        ? "5th Place"
-                        : "";
-                return (
-                  <div key={i} className="mb-2 rounded-md border">
-                    {place && (
-                      <div className="border-b px-2 py-1 font-mono text-[11px] uppercase text-muted-foreground">
-                        {place}
-                      </div>
-                    )}
-                    {[m.t1, m.t2].map((t, j) => (
-                      <div
-                        key={j}
-                        className={cn(
-                          "px-2 py-1.5 text-sm",
-                          j === 0 && "border-b",
-                          m.winner === t ? "font-bold text-ok" : "text-muted-foreground",
-                        )}
-                      >
-                        {t ?? "TBD"}
-                      </div>
-                    ))}
-                  </div>
-                );
-              })}
-            </div>
-          ))}
       </div>
     </section>
   );

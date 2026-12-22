@@ -20,11 +20,11 @@ const axis = localFont({
 
 /* One grotesque for everything else, numerals included. Archivo carries true
    tabular figures, so the columns that relied on the old mono face still line
-   up. next/font/google downloads it at BUILD time and self-hosts the result —
-   the deployed site makes no request to Google, and the CSP never sees one. */
-const archivo = Archivo({
-  subsets: ["latin"],
-  weight: ["400", "500", "600", "700"],
+   up. The file is Google's latin variable cut, kept in the repo: fetching it at
+   build time failed deploys whenever Google answered with a URL Next cannot parse. */
+const archivo = localFont({
+  src: "./fonts/Archivo-latin.woff2",
+  weight: "100 900",
   variable: "--font-archivo",
   display: "swap",
 });

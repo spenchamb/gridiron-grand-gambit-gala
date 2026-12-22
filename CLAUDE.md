@@ -143,6 +143,12 @@ Sleeper API ──> build/*.py (cron on server) ──> data/*.json
 - `components/gggg/viz.tsx` — Odometer, PositionalBattle (Matchups) and
   AllTimeBars, ChampionsLedger (League hub). The React port of the old viz.js.
 - `components/gggg/league-sections.tsx` — the League hub's shared sections.
+- `components/gggg/season-review.tsx` — the League hub from the first playoff
+  week through the offseason (league status `post_season` or `complete`): bracket,
+  then the season in review. **Sleeper's `post_season` is a live season**, and it
+  leaves bracket winners blank for a day or two after a week ends; the builder's
+  `build_bracket()` derives them from the scores and marks them `official: false`.
+  Check changes to it with `python3 build/test_bracket.py`.
 - `lib/trade.ts` — Trade Lab's two value lenses and the optimal-lineup solver.
 
 ### Two served bundles (both from this one repo)
@@ -396,8 +402,7 @@ clear subject + body explaining *why*, ending with a `Co-Authored-By:` trailer.
   `{has_data:false}` / `{ready:false}` in production, so only their empty and
   early states have run against real data. The populated branches were verified
   against fixtures derived from the real files. Re-check once the season is
-  under way. The same applies to the League hub's **preseason** and **complete**
-  modes — in-season is the live one.
+  under way. The same applies to the League hub's **preseason** mode.
 - **`www/assets/` is dead weight for GGGG.** Nothing in `web/` uses it. It is
   still synced (without `--delete`) so `assets/legacy/` — the NBA freeze — is
   never disturbed. Deleting the non-legacy files from the docroot is safe but

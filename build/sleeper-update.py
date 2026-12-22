@@ -698,19 +698,81 @@ def build_h2h(all_games, owner_disp):
     }
 
 # -- Bracket ------------------------------------------------------------------
-def build_bracket(bracket, rid_name):
-    out = []
-    for e in bracket:
+def build_bracket(bracket, rid_name, sd, low_advances=False):
+    """Bracket matches with scores, filled in ahead of Sleeper.
+
+    Sleeper leaves `w`/`l` empty for a day or two after a playoff week ends. Once
+    the week is settled the scores already say who advanced, so the result is
+    derived and flagged `official: False` until Sleeper posts its own. A toilet
+    bowl (playoff_type 0, losers side) sends the LOW score through.
+    """
+    settings = sd["league"].get("settings") or {}
+    # shortcut: scores need one-week rounds, sum two weeks if playoff_round_type ever changes
+    one_week = not settings.get("playoff_round_type")
+    res, out = {}, []   # match -> {"w": rid, "l": rid}
+
+    def seat(e, k):
+        if isinstance(e.get(k), int):
+            return e[k]
+        for side, m in (e.get(k + "_from") or {}).items():
+            return (res.get(m) or {}).get(side)
+        return None
+
+    for e in sorted(bracket, key=lambda e: (e.get("r") or 0, e.get("m") or 0)):
+        t1, t2 = seat(e, "t1"), seat(e, "t2")
+        week = sd["playoff_start"] + e["r"] - 1 if one_week and e.get("r") else None
+        pts = {}
+        if week and not week_open(sd["season"], week):
+            pts = {m["roster_id"]: m.get("points") or 0.0 for m in sd["matchups"].get(week) or []}
+        p1, p2 = pts.get(t1) or None, pts.get(t2) or None
+        w, l = e.get("w"), e.get("l")
+        if not w and p1 and p2 and p1 != p2:
+            w, l = (t1, t2) if (p1 > p2) != low_advances else (t2, t1)
+        res[e.get("m")] = {"w": w, "l": l}
         out.append({
-            "round": e.get("r"), "match": e.get("m"),
-            "t1": rid_name.get(e.get("t1")) if isinstance(e.get("t1"), int) else None,
-            "t2": rid_name.get(e.get("t2")) if isinstance(e.get("t2"), int) else None,
+            "round": e.get("r"), "match": e.get("m"), "week": week,
+            "t1": rid_name.get(t1), "t2": rid_name.get(t2), "pts1": p1, "pts2": p2,
             "t1_from": e.get("t1_from"), "t2_from": e.get("t2_from"),
-            "winner": rid_name.get(e.get("w")) if e.get("w") else None,
-            "loser": rid_name.get(e.get("l")) if e.get("l") else None,
+            "winner": rid_name.get(w), "loser": rid_name.get(l),
+            "official": bool(e.get("w")),
             "place": e.get("p"),
         })
     return out
+
+# -- Season review ------------------------------------------------------------
+def build_season_review(sd):
+    """This season's own superlatives, weekly headlines and top scorers.
+
+    Regular season only: every team has the same number of games in it, so
+    nothing here favours whoever is still playing.
+    """
+    games, rid_name = sd["_games"], sd["_rid_name"]
+    if not games:
+        return None
+    weeks = []
+    for w in sorted({g["week"] for g in games}):
+        wk = [g for g in games if g["week"] == w]
+        hi = max(wk, key=lambda g: g["pts"])
+        won = [g for g in wk if g["result"] == "W"]
+        cl = min(won, key=lambda g: g["pts"] - g["opp_pts"]) if won else None
+        weeks.append({"week": w, "high": {"team": hi["team"], "pts": hi["pts"]},
+                      "closest": {"winner": cl["team"], "loser": cl["opp_team"],
+                                  "margin": round(cl["pts"] - cl["opp_pts"], 2)} if cl else None})
+    tally = {}   # (pid, roster_id) -> [points, starts]
+    for w in (x["week"] for x in weeks):
+        for m in sd["matchups"][w]:
+            pp = m.get("players_points") or {}
+            for pid in m.get("starters") or []:
+                if pid and pid != "0":
+                    t = tally.setdefault((pid, m["roster_id"]), [0.0, 0])
+                    t[0] += pp.get(pid) or 0.0
+                    t[1] += 1
+    mvps = []
+    for (pid, rid), (pts, n) in sorted(tally.items(), key=lambda kv: -kv[1][0])[:10]:
+        mm = pmeta(pid)
+        mvps.append({"pid": str(pid), "player": mm["name"], "pos": mm["pos"], "nfl_team": mm["team"],
+                     "team": rid_name.get(rid), "pts": round(pts, 1), "starts": n})
+    return {"records": build_records(games, sd["_standings"]), "weeks": weeks, "mvps": mvps}
 
 # -- Transactions feed --------------------------------------------------------
 def build_transactions(season_data, rid_name):
@@ -2962,8 +3024,10 @@ def main():
     all_standings = [row for sd in chain for row in sd["_standings"]]
     records = build_records(all_games, all_standings)
     h2h = build_h2h(all_games, owner_disp)
-    bracket = {"winners": build_bracket(cur["winners"], rid_name),
-               "losers": build_bracket(cur["losers"], rid_name)}
+    toilet = not (cur["league"].get("settings") or {}).get("playoff_type")
+    bracket = {"winners": build_bracket(cur["winners"], rid_name, cur),
+               "losers": build_bracket(cur["losers"], rid_name, cur, low_advances=toilet),
+               "toilet_bowl": toilet}
     tx_feed = build_transactions(cur, rid_name)
     cur["_tx"] = tx_feed
 
@@ -3050,6 +3114,7 @@ def main():
         "records": records,
         "h2h": h2h,
         "bracket": bracket,
+        "season_review": build_season_review(cur),
         "transactions": tx_feed,
     }
 
@@ -3149,7 +3214,9 @@ def main():
     # page falls back to its historical sections when this is missing.
     print("Building current-week board…")
     try:
-        now_payload = build_now(cur, fantasy_week(nfl_state), nfl_state)
+        # A finished league has no current week; fantasy_week() reads 1 all offseason.
+        week = None if cur["league"].get("status") == "complete" else fantasy_week(nfl_state)
+        now_payload = build_now(cur, week, nfl_state)
     except Exception as e:
         print(f"  ! now failed: {e}", file=sys.stderr)
         now_payload = {"active": False}

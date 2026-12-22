@@ -537,8 +537,22 @@ export type LeagueRecord = {
 export type BracketMatch = {
   round: number; match: number;
   t1: string | null; t2: string | null;
-  t1_from?: string | null; t2_from?: string | null;
+  /* Which match (by number) this seat's winner or loser comes from. */
+  t1_from?: { w?: number; l?: number } | null; t2_from?: { w?: number; l?: number } | null;
   winner: string | null; loser: string | null;
+  place?: number | null;
+  /* Absent in older builds. Points appear once the week is settled; `official`
+     is false while the result is ours and Sleeper has not posted its own. */
+  week?: number | null; pts1?: number | null; pts2?: number | null; official?: boolean;
+};
+/* Regular season only. */
+export type SeasonReviewData = {
+  records: Record<string, LeagueRecord>;
+  weeks: {
+    week: number; high: { team: string; pts: number };
+    closest: { winner: string; loser: string; margin: number } | null;
+  }[];
+  mvps: { pid: string; player: string; pos: string; nfl_team: string; team: string; pts: number; starts: number }[];
 };
 export type PowerHistory = {
   weeks: number[];
@@ -561,7 +575,8 @@ export type LeagueFile = {
      highest_matchup, luckiest, unluckiest, most_pf, fewest_pf, longest_streak */
   records: Record<string, LeagueRecord>;
   h2h: { owners: unknown[]; matrix: unknown };
-  bracket: { winners: BracketMatch[]; losers: BracketMatch[] };
+  bracket: { winners: BracketMatch[]; losers: BracketMatch[]; toilet_bowl?: boolean };
+  season_review?: SeasonReviewData | null;
   transactions: TeamTransaction[];
   manager_efficiency: unknown[];
 };

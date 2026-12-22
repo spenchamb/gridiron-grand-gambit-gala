@@ -3,15 +3,14 @@
 /* The League hub.
  *
  * Three modes, picked in this order:
- *   preseason.json.active                      -> preseason
- *   now.json.active OR league.meta.status in_season/post_season -> in-season
- *   otherwise                                  -> complete
+ *   preseason.json.active               -> preseason
+ *   status post_season or complete      -> review: the playoffs while they run,
+ *                                          then the season in review all offseason
+ *   otherwise                           -> in-season
  *
- * The `|| status === in_season` fallback matters: the completed-season view
- * (champion banner, final standings, bracket) is nonsense mid-season, and
- * now.json does not exist until the first builder cycle after a deploy. An
- * in-season league therefore stays on the in-season layout with the week
- * sections simply hidden until now.json lands. */
+ * Status decides, not now.json: Sleeper can go days without pairing the next
+ * playoff week, and now.json is inactive for all of them. The scoreboard simply
+ * hides until it lands. */
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
@@ -22,22 +21,23 @@ import {
 } from "@/lib/data";
 import { PageHeader, PlayerLink, StatCard, TeamAvatar } from "@/components/gggg/primitives";
 import {
-  Bracket, ChampionBanner, HeadToHead, LastSeason, LeagueHistory,
-  PowerRankings, Records, SectionLabel, SLOT_NAME, Standings, Transactions, fmtDate,
+  ChampionBanner, HeadToHead, LastSeason, LeagueHistory,
+  Records, SectionLabel, SLOT_NAME, Standings, Transactions, fmtDate,
 } from "@/components/gggg/league-sections";
 import { TwitterFeed } from "@/components/gggg/twitter-feed";
 import { PowerChart } from "@/components/gggg/power-chart";
+import { Playoffs, SeasonReview } from "@/components/gggg/season-review";
 import { LiveBadge, useAutoRefresh, LIVE_MS, PRE_MS, type AutoRefresh } from "@/components/gggg/live";
 import { isMine, useMe } from "@/lib/me";
 import { cn } from "@/lib/utils";
 
-type Mode = "preseason" | "inseason" | "complete";
+type Mode = "preseason" | "inseason" | "review";
 
 const STATUS_LABEL: Record<string, string> = {
   pre_draft: "Draft not started", drafting: "Draft in progress",
   complete: "Complete", in_season: "In season", post_season: "Playoffs",
 };
-const isInSeason = (s?: string) => s === "in_season" || s === "post_season";
+const isReview = (s?: string) => s === "post_season" || s === "complete";
 const labelStatus = (s?: string) => (s && STATUS_LABEL[s]) || s || "TBD";
 
 
@@ -212,7 +212,7 @@ function Scoreboard({ n, live }: { n: NowFile; live: AutoRefresh }) {
    is the team's place under the current sort; when that is 3+ seats away from
    the real standings it turns green (the standings undersell them) or red
    (they oversell them). That gap is the point of the table. */
-type SortKey = "wl" | "ap" | "med" | "pf" | "luck";
+type SortKey = "wl" | "ap" | "med" | "pf" | "luck" | "eff";
 
 const COLS: { key: SortKey; label: string; title: string }[] = [
   { key: "wl", label: "W-L", title: "Record (standings order)" },
@@ -220,6 +220,7 @@ const COLS: { key: SortKey; label: string; title: string }[] = [
   { key: "med", label: "Med", title: "Record plus a game against the league median each week" },
   { key: "pf", label: "PF", title: "Points for" },
   { key: "luck", label: "Luck", title: "Wins above what a typical schedule would have given" },
+  { key: "eff", label: "Eff", title: "Points started as a share of the best possible lineup" },
 ];
 
 function TheNumbers({ league, wi }: { league: LeagueFile; wi: WiSeason | null }) {
@@ -227,25 +228,27 @@ function TheNumbers({ league, wi }: { league: LeagueFile; wi: WiSeason | null })
   const me = useMe();
   const med = new Map((wi?.median ?? []).map((r) => [r.team, r.record]));
   const luck = new Map((wi?.schedule_luck ?? []).map((r) => [r.team, r.luck]));
+  const eff = new Map((league.manager_efficiency as { team: string; pct: number }[] ?? []).map((r) => [r.team, r.pct]));
   /* Records, points, all-play, median and luck all stop at the last finished week. */
   const through = Math.max(0, ...league.standings.map((r) => r.wins + r.losses + r.ties));
-  const cols = COLS.filter((c) => (c.key !== "med" || med.size) && (c.key !== "luck" || luck.size));
+  const cols = COLS.filter((c) => (c.key !== "med" || med.size) && (c.key !== "luck" || luck.size) && (c.key !== "eff" || eff.size));
 
   const rows = league.standings.map((s) => ({
     s,
     med: med.get(s.team),
     medW: Number(med.get(s.team)?.split("-")[0] ?? -1),
     luck: luck.get(s.team),
+    eff: eff.get(s.team),
   }));
   const val = (r: (typeof rows)[number]) =>
-    sort === "wl" ? -r.s.rank : sort === "ap" ? r.s.all_play_pct : sort === "med" ? r.medW : sort === "pf" ? r.s.pf : (r.luck ?? -99);
+    sort === "wl" ? -r.s.rank : sort === "ap" ? r.s.all_play_pct : sort === "med" ? r.medW : sort === "pf" ? r.s.pf : sort === "eff" ? (r.eff ?? -1) : (r.luck ?? -99);
   rows.sort((a, b) => val(b) - val(a) || a.s.rank - b.s.rank);
 
   return (
     <section className="mb-10">
       <SectionLabel>The Power Rankings</SectionLabel>
       <div className="overflow-x-auto rounded-lg border bg-card">
-        <table className="w-full min-w-[500px] text-sm tabular-nums">
+        <table className="w-full min-w-[560px] text-sm tabular-nums">
           <thead>
             <tr className="border-b text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
               {/* Rank and team stay pinned while the stat columns scroll under them. */}
@@ -308,7 +311,9 @@ function TheNumbers({ league, wi }: { league: LeagueFile; wi: WiSeason | null })
                             ? r.med ?? "—"
                             : c.key === "pf"
                               ? r.s.pf.toFixed(0)
-                              : r.luck == null ? "—" : `${r.luck > 0 ? "+" : ""}${r.luck.toFixed(0)}`}
+                              : c.key === "eff"
+                                ? r.eff == null ? "—" : `${r.eff.toFixed(0)}%`
+                                : r.luck == null ? "—" : `${r.luck > 0 ? "+" : ""}${r.luck.toFixed(0)}`}
                     </td>
                   ))}
                 </tr>
@@ -319,10 +324,9 @@ function TheNumbers({ league, wi }: { league: LeagueFile; wi: WiSeason | null })
       </div>
       <p className="mt-2 text-xs text-muted-foreground">
         Tap a column to sort; swipe for more. All-Play is your record if you played every team every week; Med counts a game against the weekly median;
-        Luck is wins above a typical schedule. A green or red # means the standings have that team
-        3+ seats wrong. Through week {through}; games in progress count once they finish.
+        Luck is wins above a typical schedule; Eff is points started out of the best possible lineup. A green or red # means the standings have that team
+        3+ seats wrong. Through week {through}{isReview(league.meta.status) ? "." : "; games in progress count once they finish."}
       </p>
-      {league.power_history && <PowerChart history={league.power_history} />}
     </section>
   );
 }
@@ -815,19 +819,15 @@ export default function LeaguePage() {
 
         const n = await fetchJSON<NowFile>("now.json").catch(() => null);
         setNow(n);
-        if (n?.active || isInSeason(l.meta?.status)) {
+        /* The stat boards' median and luck columns; the page stands without it. */
+        fetchJSON<WhatIf>("whatif.json")
+          .then((w) => setWi(w.seasons.find((x) => x.season === l.meta.season) ?? null))
+          .catch(() => {});
+        if (!isReview(l.meta?.status)) {
           /* Each is independent, so one 404 cannot sink the page. */
-          const [a, b] = await Promise.all([
-            fetchJSON<Watch>("playoff_watch.json").catch(() => null),
-            fetchJSON<Watch>("punish_watch.json").catch(() => null),
-          ]);
-          /* The stat boards' median and luck tabs; the page stands without it. */
-          fetchJSON<WhatIf>("whatif.json")
-            .then((w) => setWi(w.seasons.find((x) => x.season === l.meta.season) ?? null))
-            .catch(() => {});
+          fetchJSON<Watch>("playoff_watch.json").then(setPw).catch(() => {});
+          fetchJSON<Watch>("punish_watch.json").then(setUw).catch(() => {});
           fetchJSON<Recap>("recap.json").then(setRecap).catch(() => {});
-          setPw(a);
-          setUw(b);
         }
       } catch {
         setError(true);
@@ -859,9 +859,9 @@ export default function LeaguePage() {
   const m = league.meta;
   const mode: Mode = pre.active
     ? "preseason"
-    : now?.active || isInSeason(m.status)
-      ? "inseason"
-      : "complete";
+    : isReview(m.status)
+      ? "review"
+      : "inseason";
 
   const seasonsLine = `${m.total_rosters} teams · ${m.scoring} · ${meta.seasons.length} season${
     meta.seasons.length > 1 ? "s" : ""
@@ -870,15 +870,10 @@ export default function LeaguePage() {
   const eyebrow =
     mode === "preseason"
       ? `Season ${String(pre.season ?? m.season)} · Preseason`
-      : mode === "inseason"
-        ? `Season ${m.season}${now?.active ? ` · Week ${now.week}` : ""}`
-        : `Season ${m.season} · ${m.status === "complete" ? "Final" : "Live"}`;
+      : `Season ${m.season}${m.status === "complete" ? " · Final" : m.status === "post_season" ? " · Playoffs" : ""}${
+          now?.active ? ` · Week ${now.week}` : ""}`;
 
-  const cs = history.seasons?.[0];
-  const eff = league.manager_efficiency as
-    | { team: string; color?: string; pct: number; actual: number; optimal: number; left: number }[]
-    | undefined;
-
+  const cs = history.seasons.find((s) => s.season === m.season);
   return (
     <div className="mx-auto w-full max-w-5xl px-4 pb-16 pt-6 sm:px-6 sm:pb-20 sm:pt-10 lg:max-w-6xl">
       <PageHeader
@@ -898,8 +893,8 @@ export default function LeaguePage() {
       {/* Below lg the feed goes last: the league's own sections outrank it. */}
       <div className="flex flex-col lg:grid lg:grid-cols-[minmax(0,1fr)_320px] lg:gap-8 lg:[grid-template-areas:'top_feed'_'rest_feed']">
         <div className="min-w-0 lg:[grid-area:top]">
-          {mode === "inseason" && now?.active && <Scoreboard n={now} live={live} />}
-          {mode === "complete" && cs?.champion && (
+          {mode !== "preseason" && now?.active && <Scoreboard n={now} live={live} />}
+          {mode === "review" && cs?.champion && (
             <section className="mb-10">
               <ChampionBanner
                 season={cs.season}
@@ -909,6 +904,7 @@ export default function LeaguePage() {
               />
             </section>
           )}
+          {mode === "review" && <Playoffs league={league} />}
         </div>
 
         <div className="order-last mb-10 lg:order-none lg:mb-0 lg:[grid-area:feed]">
@@ -928,6 +924,7 @@ export default function LeaguePage() {
         <>
           <Standings rows={league.standings} isFinal={false} />
           <TheNumbers league={league} wi={wi} />
+          {league.power_history && <div className="mb-10"><PowerChart history={league.power_history} /></div>}
           <Storylines
             league={league}
             wi={wi}
@@ -939,99 +936,19 @@ export default function LeaguePage() {
         </>
       )}
 
-      {mode === "complete" && (
+      {mode === "review" && (
         <>
-          {eff && eff.length > 0 && (
-            <section className="mb-10">
-              <SectionLabel sub="how close to the optimal lineup each manager set">
-                Manager Efficiency
-              </SectionLabel>
-              <div className="overflow-x-auto rounded-lg border bg-card">
-                <table className="w-full min-w-[480px] text-sm">
-                  <thead>
-                    <tr className="border-b font-mono text-[11px] uppercase tracking-wider text-muted-foreground">
-                      <th className="w-8 px-2 py-1.5 sm:w-10 sm:px-3 sm:py-2 text-left">#</th>
-                      <th className="px-2 py-1.5 sm:px-3 sm:py-2 text-left">Manager</th>
-                      <th className="px-2 py-1.5 sm:px-3 sm:py-2 text-right">Efficiency</th>
-                      <th className="px-2 py-1.5 sm:px-3 sm:py-2 text-right">Pts Started</th>
-                      <th className="px-2 py-1.5 sm:px-3 sm:py-2 text-right">Optimal</th>
-                      <th className="px-2 py-1.5 sm:px-3 sm:py-2 text-right">Left on Bench</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {eff.map((e, i) => (
-                      <tr key={e.team} className="border-b last:border-0">
-                        <td className="px-2 py-1.5 sm:px-3 sm:py-2 font-mono text-muted-foreground">{i + 1}</td>
-                        <td className="px-2 py-1.5 sm:px-3 sm:py-2">
-                          <div className="flex items-center gap-2">
-                            <span
-                              className="size-2.5 shrink-0 rounded-full"
-                              style={{ background: e.color ?? "var(--muted-foreground)" }}
-                            />
-                            <span className="truncate font-bold">{e.team}</span>
-                          </div>
-                        </td>
-                        <td className="px-2 py-1.5 sm:px-3 sm:py-2 text-right font-mono font-bold tabular-nums">
-                          {e.pct.toFixed(1)}%
-                        </td>
-                        <td className="px-2 py-1.5 sm:px-3 sm:py-2 text-right font-mono tabular-nums">
-                          {e.actual.toFixed(0)}
-                        </td>
-                        <td className="px-2 py-1.5 sm:px-3 sm:py-2 text-right font-mono tabular-nums text-muted-foreground">
-                          {e.optimal.toFixed(0)}
-                        </td>
-                        <td className="px-2 py-1.5 sm:px-3 sm:py-2 text-right font-mono tabular-nums text-bad">
-                          {e.left.toFixed(1)}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </section>
-          )}
+          <SeasonReview league={league} />
           <Standings rows={league.standings} isFinal />
-          <section className="mb-10">
-            <SectionLabel>Week {league.scoreboard.week} Results</SectionLabel>
-            <div className="grid gap-3 sm:grid-cols-2">
-              {(league.scoreboard.games as {
-                t1: string; t2: string; t1_pts: number; t2_pts: number; winner: string | null;
-              }[]).map((g, i) => (
-                <div key={i} className="rounded-lg border bg-card px-4 py-3 text-sm">
-                  {[
-                    [g.t1, g.t1_pts, g.winner === g.t1],
-                    [g.t2, g.t2_pts, g.winner === g.t2],
-                  ].map(([t, p, won], j) => (
-                    <div
-                      key={j}
-                      className={cn(
-                        "flex items-center justify-between gap-3",
-                        !won && "text-muted-foreground",
-                      )}
-                    >
-                      <span className="truncate">{t as string}</span>
-                      <span className={cn("font-mono tabular-nums", won && "font-bold text-ok")}>
-                        {(p as number).toFixed(1)}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              ))}
-              {!league.scoreboard.games?.length && (
-                <p className="text-sm text-muted-foreground">No completed games.</p>
-              )}
-            </div>
-          </section>
-          <Bracket winners={league.bracket.winners} />
-          <PowerRankings rows={league.power_rankings} />
+          <TheNumbers league={league} wi={wi} />
         </>
       )}
 
       <Records r={league.records} />
       <HeadToHead h2h={history.h2h} />
       <LeagueHistory h={history} />
-      <LastSeason h={history} league={league} />
-      {mode !== "preseason" && <Transactions tx={league.transactions ?? []} />}
+      {mode !== "review" && <LastSeason h={history} league={league} />}
+      {mode !== "preseason" && <Transactions tx={league.transactions ?? []} page={mode === "review" ? 10 : 25} />}
         </div>
       </div>
     </div>
