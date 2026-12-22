@@ -1874,7 +1874,8 @@ def resolve_current_league():
     # something to show. A brand-new season sits in "pre_draft" with no draft,
     # roster, or games — skip it so the site keeps showing the last real season
     # until the new one drafts / kicks off.
-    READY = {"drafting", "in_season", "complete"}
+    # Sleeper flips in_season -> post_season when the fantasy playoffs start.
+    READY = {"drafting", "in_season", "post_season", "complete"}
     for s in range(cur_season, anchor_season - 1, -1):
         leagues = fetch(f"{API}/user/{uid}/leagues/nfl/{s}") or []
         for L in leagues:
@@ -3178,7 +3179,7 @@ def main():
     # NFL state + ongoing flag
     state = fetch(f"{API}/state/nfl") or {}
     league_status = cur["league"].get("status")
-    is_live = league_status == "in_season"
+    is_live = league_status in ("in_season", "post_season")
     league_payload["meta"]["week"] = recap_payload.get("week")
     league_payload["meta"]["is_live"] = is_live
 

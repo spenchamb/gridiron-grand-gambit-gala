@@ -4,7 +4,7 @@
  *
  * Three modes, picked in this order:
  *   preseason.json.active                      -> preseason
- *   now.json.active OR league.meta.status===in_season -> in-season
+ *   now.json.active OR league.meta.status in_season/post_season -> in-season
  *   otherwise                                  -> complete
  *
  * The `|| status === in_season` fallback matters: the completed-season view
@@ -35,8 +35,9 @@ type Mode = "preseason" | "inseason" | "complete";
 
 const STATUS_LABEL: Record<string, string> = {
   pre_draft: "Draft not started", drafting: "Draft in progress",
-  complete: "Complete", in_season: "In season",
+  complete: "Complete", in_season: "In season", post_season: "Playoffs",
 };
+const isInSeason = (s?: string) => s === "in_season" || s === "post_season";
 const labelStatus = (s?: string) => (s && STATUS_LABEL[s]) || s || "TBD";
 
 
@@ -814,7 +815,7 @@ export default function LeaguePage() {
 
         const n = await fetchJSON<NowFile>("now.json").catch(() => null);
         setNow(n);
-        if (n?.active || l.meta?.status === "in_season") {
+        if (n?.active || isInSeason(l.meta?.status)) {
           /* Each is independent, so one 404 cannot sink the page. */
           const [a, b] = await Promise.all([
             fetchJSON<Watch>("playoff_watch.json").catch(() => null),
@@ -858,7 +859,7 @@ export default function LeaguePage() {
   const m = league.meta;
   const mode: Mode = pre.active
     ? "preseason"
-    : now?.active || m.status === "in_season"
+    : now?.active || isInSeason(m.status)
       ? "inseason"
       : "complete";
 
